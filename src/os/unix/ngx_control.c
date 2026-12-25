@@ -1060,10 +1060,10 @@ static ngx_int_t
 ngx_control_check_config(ngx_control_request_t *r)
 {
     int                 one;
-    char              **chld_argv;
+    char              **chld_argv, **env;
     sigset_t            empty;
     ngx_int_t           ret;
-    ngx_uint_t          waiting, iter, code;
+    ngx_uint_t          waiting, iter, code, n;
     ngx_str_t          *arr_elt;
     ngx_data_item_t    *obj;
 
@@ -1150,8 +1150,16 @@ ngx_control_check_config(ngx_control_request_t *r)
                 return NGX_ERROR;
             }
 
+            n = 0;
+            env = ngx_set_environment((ngx_cycle_t *) ngx_cycle, &n);
+            if (env == NULL) {
+                return NGX_ERROR;
+            }
+
             ngx_control_conf_test.pid = fork();
             if (ngx_control_conf_test.pid != 0) {
+                ngx_free(env);
+
                 if (ngx_control_conf_test.pid < 0) {
                     ngx_log_error(NGX_LOG_ERR, ngx_cycle->log, ngx_errno,
                                   "control: fork() failed");
@@ -1196,9 +1204,9 @@ ngx_control_check_config(ngx_control_request_t *r)
                     _exit(NGX_CTRL_CHLD_BAD_EXIT);
                 }
 
-                if (execvp(chld_argv[0], chld_argv) == -1) {
+                if (execve(chld_argv[0], chld_argv, env) == -1) {
                     ngx_log_error(NGX_LOG_ERR, ngx_cycle->log, ngx_errno,
-                                  "control: execvp() failed");
+                                  "control: execve() failed");
                     _exit(NGX_CTRL_CHLD_BAD_EXIT);
                 }
             }
