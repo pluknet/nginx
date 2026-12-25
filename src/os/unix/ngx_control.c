@@ -1065,6 +1065,7 @@ ngx_control_check_config(ngx_control_request_t *r)
     ngx_int_t           ret;
     ngx_uint_t          waiting, iter, code, n;
     ngx_str_t          *arr_elt;
+    ngx_listening_t    *ls;
     ngx_data_item_t    *obj;
 
     static ngx_int_t  read_iter;
@@ -1191,6 +1192,24 @@ ngx_control_check_config(ngx_control_request_t *r)
                                   "control: dup2() failed");
                     _exit(NGX_CTRL_CHLD_BAD_EXIT);
                 }
+
+                /* do not keep listening sockets open in the test process */
+
+                ls = ngx_cycle->listening.elts;
+                for (iter = 0; iter < ngx_cycle->listening.nelts; iter++) {
+                    if (ls[iter].fd == (ngx_socket_t) -1) {
+                        continue;
+                    }
+
+                    if (ngx_close_socket(ls[iter].fd) == -1) {
+                        ngx_log_error(NGX_LOG_ERR, ngx_cycle->log,
+                                      ngx_socket_errno,
+                                      "control: " ngx_close_socket_n
+                                      " %V failed", &ls[iter].addr_text);
+                    }
+                }
+
+                ngx_control_close_sockets();
 
                 if (sigemptyset(&empty) == -1) {
                     ngx_log_error(NGX_LOG_ERR, ngx_cycle->log, ngx_errno,
