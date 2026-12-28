@@ -83,6 +83,7 @@ static ngx_int_t ngx_control_send_json(ngx_control_request_t *r, ngx_int_t code,
 static void ngx_control_conf_test_clean(void);
 static ngx_uint_t ngx_control_conf_test_waiting(ngx_control_request_t *skip);
 static void ngx_control_conf_test_release(ngx_control_request_t *r);
+static void ngx_control_conf_test_cancel(void);
 
 
 static ngx_control_request_t  ngx_control_requests[NGX_CTRL_MAX_FD];
@@ -1090,6 +1091,8 @@ ngx_control_json_logs(ngx_array_t *logs)
 static void
 ngx_control_conf_test_clean(void)
 {
+    ngx_control_conf_test_cancel();
+
     ngx_control_conf_test.pid = 0;
     ngx_control_conf_test.done = 0;
     ngx_control_conf_test.status = 0;
@@ -1229,6 +1232,7 @@ ngx_control_check_config(ngx_control_request_t *r)
             if (ngx_control_conf_test.pid < 0) {
                 ngx_log_error(NGX_LOG_ERR, ngx_cycle->log, ngx_errno,
                               "control: fork() failed");
+                ngx_control_conf_test.pid = 0;
                 goto failed;
             }
 
@@ -1453,16 +1457,18 @@ static void
 ngx_control_conf_test_release(ngx_control_request_t *r)
 {
     if (r->test != ngx_control_conf_test_gen
-        || ngx_control_conf_test.errpipe[0] == -1
         || ngx_control_conf_test_waiting(r))
     {
         return;
     }
 
-    /*
-     * nobody waits for the test output anymore, close the pipe
-     * so that the test process does not block on writing to it
-     */
+    /* nobody waits for the test anymore */
+
+    ngx_control_conf_test_cancel();
+
+    if (ngx_control_conf_test.errpipe[0] == -1) {
+        return;
+    }
 
     if (close(ngx_control_conf_test.errpipe[0]) == -1) {
         ngx_log_error(NGX_LOG_ERR, ngx_cycle->log, ngx_errno,
@@ -1470,6 +1476,19 @@ ngx_control_conf_test_release(ngx_control_request_t *r)
     }
 
     ngx_control_conf_test.errpipe[0] = -1;
+}
+
+
+static void
+ngx_control_conf_test_cancel(void)
+{
+    if (ngx_control_conf_test.pid > 0 && !ngx_control_conf_test.done) {
+        if (kill(ngx_control_conf_test.pid, SIGKILL) == -1) {
+            ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, ngx_errno,
+                          "control: kill(%P, %d) failed",
+                          ngx_control_conf_test.pid, SIGKILL);
+        }
+    }
 }
 
 
