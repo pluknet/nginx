@@ -521,6 +521,29 @@ ngx_process_get_status(void)
         if (pid == ngx_control_conf_test.pid) {
             ngx_control_conf_test.status = status;
             ngx_control_conf_test.done = 1;
+
+            one = 1;
+
+            /* SIGKILL is used to cancel a test nobody waits for */
+
+            if (WTERMSIG(status) && WTERMSIG(status) != SIGKILL) {
+                ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, 0,
+                              "configuration test process %P "
+                              "exited on signal %d",
+                              pid, WTERMSIG(status));
+
+            } else if (WTERMSIG(status)) {
+                ngx_log_error(NGX_LOG_NOTICE, ngx_cycle->log, 0,
+                              "configuration test process %P killed", pid);
+
+            } else {
+                ngx_log_error(NGX_LOG_NOTICE, ngx_cycle->log, 0,
+                              "configuration test process %P "
+                              "exited with code %d",
+                              pid, WEXITSTATUS(status));
+            }
+
+            continue;
         }
 #endif
 
