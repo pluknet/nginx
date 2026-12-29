@@ -522,6 +522,9 @@ ngx_process_get_status(void)
             ngx_control_conf_test.status = status;
             ngx_control_conf_test.done = 1;
 
+            /* let requests waiting for the test see its result */
+            ngx_sigio = 1;
+
             one = 1;
 
             /* SIGKILL is used to cancel a test nobody waits for */
