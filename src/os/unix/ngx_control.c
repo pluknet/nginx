@@ -1344,7 +1344,7 @@ failed:
     }
 
     if (ngx_control_conf_test.output != NULL) {
-        obj = ngx_control_conf_test_logs(ngx_control_conf_test.pool);
+        obj = ngx_control_conf_test_logs(r->pool);
     }
 
     r->in_progress = NULL;
