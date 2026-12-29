@@ -1093,14 +1093,8 @@ ngx_control_conf_test_clean(void)
 {
     ngx_control_conf_test_cancel();
 
-    ngx_control_conf_test.pid = 0;
-    ngx_control_conf_test.done = 0;
-    ngx_control_conf_test.status = 0;
-    ngx_control_conf_test.log_data = NULL;
-
     if (ngx_control_conf_test.pool != NULL) {
         ngx_destroy_pool(ngx_control_conf_test.pool);
-        ngx_control_conf_test.pool = NULL;
     }
 
     if (ngx_control_conf_test.errpipe[0] != -1) {
@@ -1108,7 +1102,6 @@ ngx_control_conf_test_clean(void)
             ngx_log_error(NGX_LOG_ERR, ngx_cycle->log, ngx_errno,
                           "control: close() failed");
         }
-        ngx_control_conf_test.errpipe[0] = -1;
     }
 
     if (ngx_control_conf_test.errpipe[1] != -1) {
@@ -1116,8 +1109,12 @@ ngx_control_conf_test_clean(void)
             ngx_log_error(NGX_LOG_ERR, ngx_cycle->log, ngx_errno,
                           "control: close() failed");
         }
-        ngx_control_conf_test.errpipe[1] = -1;
     }
+
+    ngx_memzero(&ngx_control_conf_test, sizeof(ngx_control_conf_test_t));
+
+    ngx_control_conf_test.errpipe[0] = -1;
+    ngx_control_conf_test.errpipe[1] = -1;
 }
 
 
