@@ -11,7 +11,7 @@
 
 #define NGX_CTRL_MAX_FD          64
 #define NGX_CTRL_MAX_REQUEST     1024
-#define NGX_CTRL_LOG_ARRAY_LEN   128
+#define NGX_CTRL_MAX_TEST_OUTPUT 65536
 #define NGX_CTRL_CHLD_BAD_EXIT   254
 
 #define NGX_CTRL_OK              200
@@ -81,6 +81,8 @@ static ngx_int_t ngx_control_parse_request_line(ngx_control_request_t *r);
 static ngx_int_t ngx_control_send_json(ngx_control_request_t *r, ngx_int_t code,
     ngx_data_item_t *obj);
 static void ngx_control_conf_test_clean(void);
+static ngx_int_t ngx_control_conf_test_read(void);
+static ngx_data_item_t *ngx_control_conf_test_logs(ngx_pool_t *pool);
 static ngx_uint_t ngx_control_conf_test_waiting(ngx_control_request_t *skip);
 static void ngx_control_conf_test_release(ngx_control_request_t *r);
 static void ngx_control_conf_test_cancel(void);
@@ -94,7 +96,9 @@ static ngx_uint_t             ngx_control_inherited;
 static u_char                *ngx_control_env;
 ngx_uint_t                    ngx_control_api_enabled;
 
-ngx_control_conf_test_t  ngx_control_conf_test = {{-1, -1}, 0, 0, 0, NULL, NULL};
+ngx_control_conf_test_t  ngx_control_conf_test = {
+    {-1, -1}, 0, 0, 0, NULL, NULL, 0
+};
 static ngx_uint_t        ngx_control_conf_test_gen;
 
 static ngx_str_t  ngx_control_version = ngx_string(NGINX_VERSION);
@@ -1126,12 +1130,8 @@ ngx_control_check_config(ngx_control_request_t *r)
     sigset_t            empty;
     ngx_int_t           ret;
     ngx_uint_t          iter, code, n;
-    ngx_str_t          *arr_elt;
     ngx_listening_t    *ls;
     ngx_data_item_t    *obj;
-
-    static ngx_int_t  read_iter;
-    static u_char     logln[NGX_MAX_ERROR_STR + 1];
 
     obj = NULL;
     one = 1;
@@ -1153,11 +1153,17 @@ ngx_control_check_config(ngx_control_request_t *r)
         }
 
         ngx_control_conf_test_clean();
-        read_iter = 0;
 
         ngx_control_conf_test.pool = ngx_create_pool(NGX_DEFAULT_POOL_SIZE,
                                                      ngx_cycle->log);
         if (ngx_control_conf_test.pool == NULL) {
+            goto failed;
+        }
+
+        ngx_control_conf_test.output =
+                            ngx_create_temp_buf(ngx_control_conf_test.pool,
+                                                NGX_CTRL_MAX_TEST_OUTPUT);
+        if (ngx_control_conf_test.output == NULL) {
             goto failed;
         }
 
@@ -1306,87 +1312,11 @@ failed:
         ngx_control_conf_test_gen++;
     }
 
-    /* collect logs from child proc */
     if (ngx_control_conf_test.errpipe[0] != -1) {
-        if (ngx_control_conf_test.log_data == NULL) {
-            ngx_control_conf_test.log_data =
-                                ngx_array_create(ngx_control_conf_test.pool,
-                                                 NGX_CTRL_LOG_ARRAY_LEN,
-                                                 sizeof(ngx_str_t));
-            if (ngx_control_conf_test.log_data == NULL) {
-                return NGX_ERROR;
-            }
+        if (ngx_control_conf_test_read() == NGX_AGAIN) {
+            return NGX_AGAIN;
         }
 
-        for ( ;; ) {
-            if (read_iter == NGX_MAX_ERROR_STR) {
-                ngx_log_error(NGX_LOG_ERR, ngx_cycle->log, 0,
-                    "control: read error line in excess of maximum len");
-                logln[read_iter] = '\n';
-
-            } else {
-                switch (read(ngx_control_conf_test.errpipe[0],
-                             &logln[read_iter], 1))
-                {
-                case 0:
-                    if (read_iter == 0) {
-                        read_iter = -1;
-                        goto post_read;
-                    }
-
-                    logln[read_iter] = '\0';
-                    break;
-
-                case -1:
-                    if (ngx_errno == NGX_EAGAIN) {
-                        return NGX_AGAIN;
-                    }
-
-                    if (ngx_errno == NGX_EINTR) {
-                        continue;
-                    }
-
-                    ngx_log_error(NGX_LOG_ERR, ngx_cycle->log, ngx_errno,
-                                  "control: read() failed");
-                    read_iter = -1;
-                    goto post_read;
-                }
-            }
-
-            if (logln[read_iter] == '\n' || logln[read_iter] == '\0') {
-                arr_elt = ngx_array_push(ngx_control_conf_test.log_data);
-                if (arr_elt == NULL) {
-                    read_iter = -1;
-                    break;
-                }
-
-                arr_elt->len = read_iter;
-                arr_elt->data = ngx_palloc(ngx_control_conf_test.pool,
-                                           arr_elt->len);
-                if (arr_elt->data == NULL) {
-                    ngx_control_conf_test.log_data->nelts--;
-                    read_iter = -1;
-                    break;
-                }
-
-                ngx_memcpy(arr_elt->data, (const void *) logln, arr_elt->len);
-
-                if (logln[read_iter] == '\0') {
-                    read_iter = -1;
-                } else {
-                    read_iter = 0;
-                }
-
-            } else {
-                read_iter++;
-            }
-
-            if (read_iter == -1) {
-                break;
-            }
-        }
-
-post_read:
         if (close(ngx_control_conf_test.errpipe[0]) == -1) {
             ngx_log_error(NGX_LOG_ERR, ngx_cycle->log, ngx_errno,
                           "control: close() failed");
@@ -1413,8 +1343,8 @@ post_read:
         code = NGX_CTRL_OK;
     }
 
-    if (ngx_control_conf_test.log_data != NULL) {
-        obj = ngx_control_json_logs(ngx_control_conf_test.log_data);
+    if (ngx_control_conf_test.output != NULL) {
+        obj = ngx_control_conf_test_logs(ngx_control_conf_test.pool);
     }
 
     r->in_progress = NULL;
@@ -1486,6 +1416,112 @@ ngx_control_conf_test_cancel(void)
                           ngx_control_conf_test.pid, SIGKILL);
         }
     }
+}
+
+
+static ngx_int_t
+ngx_control_conf_test_read(void)
+{
+    u_char     *p, buf[NGX_MAX_ERROR_STR];
+    size_t      size;
+    ssize_t     n;
+    ngx_err_t   err;
+    ngx_buf_t  *b;
+
+    b = ngx_control_conf_test.output;
+
+    for ( ;; ) {
+
+        if (b->last < b->end) {
+            p = b->last;
+            size = b->end - b->last;
+
+        } else {
+            /* the output is drained to let the test process finish */
+            p = buf;
+            size = sizeof(buf);
+        }
+
+        n = read(ngx_control_conf_test.errpipe[0], p, size);
+
+        if (n > 0) {
+            if (p == b->last) {
+                b->last += n;
+
+            } else {
+                ngx_control_conf_test.truncated = 1;
+            }
+
+            continue;
+        }
+
+        if (n == 0) {
+            return NGX_OK;
+        }
+
+        err = ngx_errno;
+
+        if (err == NGX_EAGAIN) {
+            return NGX_AGAIN;
+        }
+
+        if (err == NGX_EINTR) {
+            continue;
+        }
+
+        ngx_log_error(NGX_LOG_ERR, ngx_cycle->log, err,
+                      "control: read() failed");
+        return NGX_ERROR;
+    }
+}
+
+
+static ngx_data_item_t *
+ngx_control_conf_test_logs(ngx_pool_t *pool)
+{
+    u_char       *p, *last, *nl;
+    ngx_str_t    *line;
+    ngx_buf_t    *b;
+    ngx_array_t   lines;
+
+    static ngx_str_t  truncated = ngx_string("output truncated");
+
+    if (ngx_array_init(&lines, pool, 8, sizeof(ngx_str_t)) != NGX_OK) {
+        return NULL;
+    }
+
+    b = ngx_control_conf_test.output;
+
+    p = b->pos;
+    last = b->last;
+
+    while (p < last) {
+        nl = ngx_strlchr(p, last, LF);
+        if (nl == NULL) {
+            nl = last;
+        }
+
+        line = ngx_array_push(&lines);
+        if (line == NULL) {
+            return NULL;
+        }
+
+        line->data = p;
+        line->len = nl - p;
+
+        p = nl + 1;
+    }
+
+    if (ngx_control_conf_test.truncated) {
+        line = ngx_array_push(&lines);
+        if (line == NULL) {
+            return NULL;
+        }
+
+        *line = truncated;
+    }
+
+    return ngx_control_json_logs(&lines);
 }
 
 

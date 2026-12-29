@@ -18,7 +18,8 @@ typedef struct {
     ngx_int_t          status;
     ngx_int_t          done;
     ngx_pool_t        *pool;
-    ngx_array_t       *log_data;
+    ngx_buf_t         *output;
+    ngx_uint_t         truncated;  /* unsigned  truncated:1; */
 } ngx_control_conf_test_t;
 
 
