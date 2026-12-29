@@ -359,10 +359,6 @@ ngx_control_handle_events(void)
     ngx_log_debug0(NGX_LOG_DEBUG_EVENT, ngx_cycle->log, 0,
                    "control: handle events");
 
-    if (ngx_control_conf_test.pool != NULL) {
-        ngx_control_conf_test.pool->log = ngx_cycle->log;
-    }
-
     ready = poll(ngx_control_pollfd, ngx_control_pollfd_n, 0);
     if (ready <= 0) {
         if (ready == -1 && ngx_errno != NGX_EINTR) {
@@ -1098,6 +1094,7 @@ ngx_control_conf_test_clean(void)
     ngx_control_conf_test_cancel();
 
     if (ngx_control_conf_test.pool != NULL) {
+        ngx_control_conf_test.pool->log = ngx_cycle->log;
         ngx_destroy_pool(ngx_control_conf_test.pool);
     }
 
