@@ -1128,7 +1128,6 @@ ngx_control_check_config(ngx_control_request_t *r)
     int                 one;
     char              **chld_argv, **env;
     sigset_t            empty;
-    ngx_int_t           ret;
     ngx_uint_t          iter, code, n;
     ngx_listening_t    *ls;
     ngx_data_item_t    *obj;
@@ -1345,17 +1344,18 @@ failed:
 
     if (ngx_control_conf_test.output != NULL) {
         obj = ngx_control_conf_test_logs(r->pool);
+        if (obj == NULL) {
+            code = NGX_CTRL_INTERNAL_ERROR;
+        }
     }
 
     r->in_progress = NULL;
+
     if (obj == NULL) {
-        /* something went wrong generating JSON */
-        ret = ngx_control_send_response(r, code, NULL);
-    } else {
-        ret = ngx_control_send_json(r, code, obj);
+        return ngx_control_send_response(r, code, NULL);
     }
 
-    return ret;
+    return ngx_control_send_json(r, code, obj);
 }
 
 
